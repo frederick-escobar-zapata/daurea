@@ -1,78 +1,176 @@
 // src/app/admin/productos/page.tsx
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  getProductGenderLabel,
+  PRODUCT_GENDERS,
+  type CategoryOption,
+  type MaterialOption,
+  type Product,
+  type ProductGender,
+} from '@/lib/product-types';
 
-interface Product {
-  id: number | string;
-  name: string;
-  description?: string;
-  price: number;
-  stock: number;
-  material: string | { id: number; name: string };
-  category: string | { id: number; name: string };
-  imageUrl?: string;
-  images?: string[];
+async function fetchInventoryData() {
+  const [productResponse, categoryResponse, materialResponse] = await Promise.all([
+    fetch('/api/products?admin=true'),
+    fetch('/api/categories?admin=true'),
+    fetch('/api/materials'),
+  ]);
+  if (
+    productResponse.status === 401 ||
+    categoryResponse.status === 401 ||
+    materialResponse.status === 401
+  ) {
+    window.location.replace('/login?next=%2Fadmin%2Fproductos');
+    throw new Error('Tu sesión expiró. Inicia sesión nuevamente.');
+  }
+  if (!productResponse.ok || !categoryResponse.ok || !materialResponse.ok) {
+    throw new Error('No se pudo cargar el inventario y sus opciones.');
+  }
+
+  const [products, categories, materials] = await Promise.all([
+    productResponse.json() as Promise<Product[]>,
+    categoryResponse.json() as Promise<CategoryOption[]>,
+    materialResponse.json() as Promise<MaterialOption[]>,
+  ]);
+
+  return { products, categories, materials };
 }
 
 export default function AdminProductosPage() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [materials, setMaterials] = useState<MaterialOption[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [showModal, setShowModal] = useState<boolean>(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [genderFilter, setGenderFilter] = useState<ProductGender | ''>('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out' | 'available'>('all');
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    name: string;
+    description: string;
+    price: string;
+    stock: string;
+    gender: ProductGender;
+    materialId: string;
+    categoryId: string;
+    imageUrl: string;
+  }>({
     name: '',
     description: '',
     price: '',
     stock: '',
-    material: 'Plata 925',
-    category: 'Anillos',
+    gender: 'UNISEX',
+    materialId: '',
+    categoryId: '',
     imageUrl: ''
   });
+
+  const loadInventory = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await fetchInventoryData();
+      setProducts(data.products);
+      setCategories(data.categories);
+      setMaterials(data.materials);
+    } catch (error) {
+      console.error('Error al cargar el inventario:', error);
+      setLoadError(error instanceof Error ? error.message : 'No se pudo cargar el inventario.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
 
-    async function loadProducts() {
+    async function loadInitialInventory() {
       try {
-        const response = await fetch('/api/products');
-        if (response.ok) {
-          const data = await response.json();
-          if (isMounted) setProducts(data);
-        }
+        const data = await fetchInventoryData();
+        if (!isMounted) return;
+        setProducts(data.products);
+        setCategories(data.categories);
+        setMaterials(data.materials);
       } catch (error) {
-        console.error('Error al cargar productos:', error);
+        console.error('Error al cargar el inventario:', error);
+        if (isMounted) {
+          setLoadError(error instanceof Error ? error.message : 'No se pudo cargar el inventario.');
+        }
       } finally {
         if (isMounted) setLoading(false);
       }
     }
 
-    loadProducts();
-
+    void loadInitialInventory();
     return () => {
       isMounted = false;
     };
   }, []);
 
-  const handleOpenModal = (product?: Product) => {
-    if (product) {
-      setEditingProduct(product);
-      // Extraer imagen de imageUrl o del array images si existe
-      const img = product.imageUrl || (product.images && product.images[0]) || '';
-      const matName = typeof product.material === 'object' ? product.material.name : product.material;
-      const catName = typeof product.category === 'object' ? product.category.name : product.category;
+  const refreshInventory = () => {
+    void loadInventory();
+  };
 
+  const filteredProducts = products.filter((product) => {
+    const query = search.trim().toLocaleLowerCase('es-CL');
+    const matchesSearch =
+      !query ||
+      [product.name, product.description ?? '', product.category.name, product.material.name]
+        .join(' ')
+        .toLocaleLowerCase('es-CL')
+        .includes(query);
+    const matchesCategory = !categoryFilter || product.category.id === categoryFilter;
+    const matchesGender = !genderFilter || product.gender === genderFilter;
+    const matchesStock =
+      stockFilter === 'all' ||
+      (stockFilter === 'low' && product.stock > 0 && product.stock <= 3) ||
+      (stockFilter === 'out' && product.stock === 0) ||
+      (stockFilter === 'available' && product.stock > 0);
+
+    return matchesSearch && matchesCategory && matchesGender && matchesStock;
+  });
+
+  const lowStockCount = products.filter((product) => product.stock > 0 && product.stock <= 3).length;
+  const outOfStockCount = products.filter((product) => product.stock === 0).length;
+  const totalUnits = products.reduce((total, product) => total + product.stock, 0);
+  const inventoryValue = products.reduce(
+    (total, product) => total + product.price * product.stock,
+    0
+  );
+  const hasActiveFilters = Boolean(search || categoryFilter || genderFilter || stockFilter !== 'all');
+
+  const clearFilters = () => {
+    setSearch('');
+    setCategoryFilter('');
+    setGenderFilter('');
+    setStockFilter('all');
+  };
+
+  const handleOpenModal = (product?: Product) => {
+    setFormError(null);
+    setSuccessMessage(null);
+    if (product) {
       setEditingProduct(product);
       setFormData({
         name: product.name,
         description: product.description || '',
         price: product.price.toString(),
         stock: product.stock.toString(),
-        material: matName || 'Plata 925',
-        category: catName || 'Anillos',
-        imageUrl: img
+        gender: product.gender,
+        materialId: product.material.id,
+        categoryId: product.category.id,
+        imageUrl: product.images[0] || '',
       });
     } else {
       setEditingProduct(null);
@@ -81,9 +179,10 @@ export default function AdminProductosPage() {
         description: '',
         price: '',
         stock: '',
-        material: 'Plata 925',
-        category: 'Anillos',
-        imageUrl: ''
+        gender: 'UNISEX',
+        materialId: materials[0]?.id || '',
+        categoryId: categories[0]?.id || '',
+        imageUrl: '',
       });
     }
     setShowModal(true);
@@ -91,6 +190,9 @@ export default function AdminProductosPage() {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
+    setFormError(null);
+    setSuccessMessage(null);
     try {
       const url = editingProduct 
         ? `/api/products/${editingProduct.id}` 
@@ -106,72 +208,233 @@ export default function AdminProductosPage() {
         body: JSON.stringify({
           name: formData.name,
           description: formData.description,
-          price: parseFloat(formData.price),
-          stock: parseInt(formData.stock),
-          material: formData.material,
-          category: formData.category,
-          imageUrl: formData.imageUrl
+          price: Number(formData.price),
+          stock: Number(formData.stock),
+          gender: formData.gender,
+          materialId: formData.materialId,
+          categoryId: formData.categoryId,
+          imageUrl: formData.imageUrl,
         }),
       });
 
-      if (response.ok) {
-        alert(editingProduct ? '¡Joya actualizada con éxito!' : '¡Joya creada con éxito!');
-        setShowModal(false);
-        const res = await fetch('/api/products');
-        if (res.ok) {
-          const updatedData = await res.json();
-          setProducts(updatedData);
-        }
-      } else {
-        alert('Hubo un error al guardar el producto en la base de datos.');
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'No se pudo guardar el producto.');
       }
+
+      const savedProduct = result as Product;
+      setProducts((current) => {
+        const alreadyExists = current.some((product) => product.id === savedProduct.id);
+        return alreadyExists
+          ? current.map((product) => product.id === savedProduct.id ? savedProduct : product)
+          : [savedProduct, ...current];
+      });
+      setShowModal(false);
+      setSuccessMessage(editingProduct ? 'Producto actualizado correctamente.' : 'Producto creado correctamente.');
     } catch (error) {
       console.error('Error en la petición:', error);
-      alert('Error de conexión con el servidor backend.');
+      setFormError(error instanceof Error ? error.message : 'Error de conexión con el servidor.');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDeleteProduct = async (id: number | string) => {
-    if (confirm('¿Estás seguro de eliminar esta joya de la base de datos?')) {
-      try {
-        const response = await fetch(`/api/products/${id}`, {
-          method: 'DELETE',
-        });
+  const handleDeleteProduct = async (product: Product) => {
+    if (!confirm(`¿Eliminar "${product.name}" del inventario?`)) return;
 
-        if (response.ok) {
-          setProducts(products.filter(p => p.id !== id));
-          alert('Producto eliminado correctamente.');
-        } else {
-          alert('No se pudo eliminar el producto.');
-        }
-      } catch (error) {
-        console.error('Error al eliminar:', error);
+    setDeletingProductId(product.id);
+    setSuccessMessage(null);
+    setLoadError(null);
+    try {
+      const response = await fetch(`/api/products/${product.id}`, { method: 'DELETE' });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'No se pudo eliminar el producto.');
       }
+
+      setProducts((current) => current.filter((item) => item.id !== product.id));
+      setSuccessMessage('Producto eliminado correctamente.');
+    } catch (error) {
+      console.error('Error al eliminar:', error);
+      setLoadError(error instanceof Error ? error.message : 'Error de conexión al eliminar.');
+    } finally {
+      setDeletingProductId(null);
+    }
+  };
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      const response = await fetch('/api/auth/logout', { method: 'POST' });
+      if (!response.ok) {
+        throw new Error('No se pudo cerrar la sesión.');
+      }
+      window.location.replace('/login');
+    } catch (error) {
+      console.error('Error al cerrar sesión:', error);
+      setLoadError(error instanceof Error ? error.message : 'No se pudo cerrar la sesión.');
+      setLoggingOut(false);
     }
   };
 
   return (
-    <div className="container py-5">
-      <div className="d-flex justify-content-between align-items-center mb-4">
+    <div className="container py-5 inventory-page">
+      <header className="inventory-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
-          <h1 className="font-serif fw-bold text-daurea-espresso mb-1">Gestión de Inventario</h1>
-          <p className="text-muted m-0">Administra las joyas, precios y stock de D'ÁUREA.</p>
+          <span className="inventory-eyebrow">D&apos;ÁUREA · ADMINISTRACIÓN</span>
+          <h1 className="font-serif fw-bold text-daurea-espresso mb-1">Inventario</h1>
+          <p className="text-muted m-0">Gestiona productos, precios y existencias desde un solo lugar.</p>
         </div>
-        <button 
-          className="btn btn-daurea-gold text-white fw-semibold px-4 py-2 rounded-2 shadow-sm"
-          onClick={() => handleOpenModal()}
-        >
-          + Nuevo Producto 💍
-        </button>
-      </div>
+        <div className="d-flex gap-2">
+          <button
+            type="button"
+            className="btn btn-outline-secondary rounded-3"
+            onClick={refreshInventory}
+            disabled={loading}
+          >
+            <i className={`bi ${loading ? 'bi-arrow-repeat' : 'bi-arrow-clockwise'} me-2`} aria-hidden="true"></i>
+            Actualizar
+          </button>
+          <button
+            type="button"
+            className="btn btn-daurea-gold text-white fw-semibold px-4 py-2 rounded-3 shadow-sm"
+            onClick={() => handleOpenModal()}
+            disabled={loading || categories.length === 0 || materials.length === 0}
+          >
+            <i className="bi bi-plus-lg me-2" aria-hidden="true"></i>
+            Nuevo producto
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline-danger rounded-3"
+            onClick={() => void handleLogout()}
+            disabled={loggingOut}
+          >
+            {loggingOut ? 'Cerrando sesión…' : 'Cerrar sesión'}
+          </button>
+        </div>
+      </header>
 
-      {/* TABLA DE PRODUCTOS */}
-      <div className="card border-0 shadow-sm rounded-4 bg-white overflow-hidden">
+      {successMessage && (
+        <div className="alert alert-success d-flex justify-content-between align-items-center" role="status">
+          <span>{successMessage}</span>
+          <button type="button" className="btn-close" aria-label="Cerrar" onClick={() => setSuccessMessage(null)} />
+        </div>
+      )}
+
+      {loadError && (
+        <div className="alert alert-danger d-flex flex-wrap justify-content-between align-items-center gap-2" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="btn btn-sm btn-outline-danger" onClick={refreshInventory}>
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      <section className="row g-3 mb-4" aria-label="Resumen del inventario">
+        <div className="col-6 col-xl-3">
+          <div className="inventory-stat-card">
+            <span className="inventory-stat-icon"><i className="bi bi-gem" aria-hidden="true"></i></span>
+            <div><span className="inventory-stat-label">Productos</span><strong>{products.length}</strong></div>
+          </div>
+        </div>
+        <div className="col-6 col-xl-3">
+          <div className="inventory-stat-card">
+            <span className="inventory-stat-icon"><i className="bi bi-box-seam" aria-hidden="true"></i></span>
+            <div><span className="inventory-stat-label">Unidades en stock</span><strong>{totalUnits.toLocaleString('es-CL')}</strong></div>
+          </div>
+        </div>
+        <div className="col-6 col-xl-3">
+          <div className={`inventory-stat-card ${lowStockCount + outOfStockCount > 0 ? 'is-warning' : ''}`}>
+            <span className="inventory-stat-icon"><i className="bi bi-exclamation-circle" aria-hidden="true"></i></span>
+            <div><span className="inventory-stat-label">Requieren atención</span><strong>{lowStockCount + outOfStockCount}</strong></div>
+          </div>
+        </div>
+        <div className="col-6 col-xl-3">
+          <div className="inventory-stat-card">
+            <span className="inventory-stat-icon"><i className="bi bi-cash-coin" aria-hidden="true"></i></span>
+            <div><span className="inventory-stat-label">Valor potencial del stock</span><strong>${inventoryValue.toLocaleString('es-CL')}</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <section className="inventory-panel card border-0 shadow-sm rounded-4 bg-white overflow-hidden">
+        <div className="inventory-toolbar p-3 p-lg-4 border-bottom">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <div>
+              <h2 className="h5 fw-bold text-daurea-espresso mb-1">Productos</h2>
+              <span className="small text-muted">{filteredProducts.length} de {products.length} productos</span>
+            </div>
+            {hasActiveFilters && (
+              <button type="button" className="btn btn-link btn-sm text-daurea-espresso" onClick={clearFilters}>
+                Limpiar filtros
+              </button>
+            )}
+          </div>
+          <div className="row g-2">
+            <div className="col-12 col-lg-4">
+              <label className="visually-hidden" htmlFor="inventory-search">Buscar productos</label>
+              <div className="input-group">
+                <span className="input-group-text bg-white"><i className="bi bi-search" aria-hidden="true"></i></span>
+                <input
+                  id="inventory-search"
+                  className="form-control"
+                  type="search"
+                  placeholder="Buscar por nombre, categoría o material"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="col-12 col-sm-4 col-lg-3">
+              <label className="visually-hidden" htmlFor="inventory-category">Filtrar por categoría</label>
+              <select id="inventory-category" className="form-select" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+                <option value="">Todas las categorías</option>
+                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select>
+            </div>
+            <div className="col-12 col-sm-4 col-lg-2">
+              <label className="visually-hidden" htmlFor="inventory-gender">Filtrar por público</label>
+              <select
+                id="inventory-gender"
+                className="form-select"
+                value={genderFilter}
+                onChange={(event) => {
+                  const selected = PRODUCT_GENDERS.find((option) => option.value === event.target.value);
+                  setGenderFilter(selected?.value ?? '');
+                }}
+              >
+                <option value="">Todos los públicos</option>
+                {PRODUCT_GENDERS.map((gender) => <option key={gender.value} value={gender.value}>{gender.label}</option>)}
+              </select>
+            </div>
+            <div className="col-12 col-sm-4 col-lg-3">
+              <label className="visually-hidden" htmlFor="inventory-stock">Filtrar por stock</label>
+              <select
+                id="inventory-stock"
+                className="form-select"
+                value={stockFilter}
+                onChange={(event) => {
+                  const selected = event.target.value;
+                  if (selected === 'all' || selected === 'low' || selected === 'out' || selected === 'available') {
+                    setStockFilter(selected);
+                  }
+                }}
+              >
+                <option value="all">Todo el stock</option>
+                <option value="available">Disponible</option>
+                <option value="low">Stock bajo (1–3)</option>
+                <option value="out">Agotados</option>
+              </select>
+            </div>
+          </div>
+        </div>
         <div className="table-responsive">
-          <table className="table table-hover align-middle mb-0">
+          <table className="table table-hover align-middle mb-0 inventory-table">
             <thead className="table-light text-uppercase fs-7 text-muted">
               <tr>
                 <th className="ps-4">Producto</th>
+                <th>Público</th>
                 <th>Material</th>
                 <th>Categoría</th>
                 <th>Precio</th>
@@ -182,106 +445,166 @@ export default function AdminProductosPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-4 text-muted">Cargando inventario...</td>
+                  <td colSpan={7} className="text-center py-5 text-muted">
+                    <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                    Cargando inventario...
+                  </td>
                 </tr>
-              ) : products.length === 0 ? (
+              ) : filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-4 text-muted">No hay productos registrados.</td>
+                  <td colSpan={7} className="text-center py-5">
+                    <div className="inventory-empty-icon"><i className="bi bi-search" aria-hidden="true"></i></div>
+                    <p className="fw-semibold text-daurea-espresso mb-1">
+                      {products.length === 0 ? 'Aún no hay productos' : 'No encontramos productos'}
+                    </p>
+                    <p className="small text-muted mb-3">
+                      {products.length === 0 ? 'Agrega el primer producto para comenzar.' : 'Prueba con otros filtros o términos de búsqueda.'}
+                    </p>
+                    {products.length === 0 ? (
+                      <button
+                        type="button"
+                        className="btn btn-daurea-gold text-white"
+                        onClick={() => handleOpenModal()}
+                        disabled={categories.length === 0 || materials.length === 0}
+                      >
+                        Crear primer producto
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-outline-secondary btn-sm" onClick={clearFilters}>
+                        Limpiar filtros
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ) : (
-                products.map((product) => {
-                  // Mapeo seguro para evitar renderizar objetos directamente
-                  const materialText = typeof product.material === 'object' ? product.material.name : product.material;
-                  const categoryText = typeof product.category === 'object' ? product.category.name : product.category;
-
-                  return (
-                    <tr key={product.id}>
-                      <td className="ps-4">
-                        <div className="fw-bold text-daurea-espresso">{product.name}</div>
-                        <small className="text-muted text-truncate d-inline-block" style={{ maxWidth: '250px' }}>
-                          {product.description || 'Sin descripción'}
-                        </small>
-                      </td>
-                      <td>
-                        <span className="badge bg-light text-muted border">{materialText}</span>
-                      </td>
-                      <td>{categoryText}</td>
-                      <td className="fw-semibold text-daurea-gold">${Number(product.price).toLocaleString('es-CL')}</td>
-                      <td>
-                        <span className={`badge ${product.stock <= 3 ? 'bg-danger' : 'bg-success'} text-white`}>
-                          {product.stock} un.
-                        </span>
-                      </td>
-                      <td className="text-end pe-4">
-                        <button 
-                          className="btn btn-sm btn-outline-secondary me-2"
-                          onClick={() => handleOpenModal(product)}
-                          title="Editar"
-                        >
-                          <i className="bi bi-pencil"></i>
-                        </button>
-                        <button 
-                          className="btn btn-sm btn-outline-danger"
-                          onClick={() => handleDeleteProduct(product.id)}
-                          title="Eliminar"
-                        >
-                          <i className="bi bi-trash"></i>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
+                filteredProducts.map((product) => (
+                  <tr key={product.id}>
+                    <td className="ps-4">
+                      <div className="d-flex align-items-center gap-3">
+                        <img className="inventory-product-image" src={product.images[0]} alt="" />
+                        <div>
+                          <div className="fw-semibold text-daurea-espresso">{product.name}</div>
+                          <small className="text-muted d-block inventory-description">
+                            {product.description || 'Sin descripción'}
+                          </small>
+                        </div>
+                      </div>
+                    </td>
+                    <td><span className="inventory-gender-badge">{getProductGenderLabel(product.gender)}</span></td>
+                    <td>
+                      <span className="badge bg-light text-muted border">{product.material.name}</span>
+                    </td>
+                    <td>{product.category.name}</td>
+                    <td className="fw-semibold text-daurea-gold">${Number(product.price).toLocaleString('es-CL')}</td>
+                    <td>
+                      <span className={`inventory-stock-badge ${product.stock === 0 ? 'is-empty' : product.stock <= 3 ? 'is-low' : 'is-available'}`}>
+                        <span aria-hidden="true"></span>
+                        {product.stock} un.
+                      </span>
+                    </td>
+                    <td className="text-end pe-4">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-light inventory-action-button me-1"
+                        onClick={() => handleOpenModal(product)}
+                        title={`Editar ${product.name}`}
+                        aria-label={`Editar ${product.name}`}
+                        disabled={deletingProductId === product.id}
+                      >
+                        <i className="bi bi-pencil" aria-hidden="true"></i>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-light inventory-action-button text-danger"
+                        onClick={() => void handleDeleteProduct(product)}
+                        title={`Eliminar ${product.name}`}
+                        aria-label={`Eliminar ${product.name}`}
+                        disabled={deletingProductId === product.id}
+                      >
+                        {deletingProductId === product.id
+                          ? <span className="spinner-border spinner-border-sm" role="status" aria-label="Eliminando" />
+                          : <i className="bi bi-trash" aria-hidden="true"></i>}
+                      </button>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
       {/* MODAL CREAR / EDITAR */}
       {showModal && (
-        <div 
-          className="modal show d-block" 
-          style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}
-        >
-          <div className="modal-dialog modal-dialog-centered">
-            <div className="modal-content border-0 shadow rounded-4 p-3">
-              <div className="modal-header border-0 pb-0">
-                <h5 className="modal-title font-serif fw-bold text-daurea-espresso">
-                  {editingProduct ? 'Editar Joya' : 'Agregar Nueva Joya'}
-                </h5>
-                <button type="button" className="btn-close" onClick={() => setShowModal(false)}></button>
+        <div className="inventory-modal-backdrop" role="presentation">
+          <div className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-modal-title">
+            <div className="inventory-modal-header">
+              <div>
+                <span className="inventory-eyebrow">{editingProduct ? 'ACTUALIZACIÓN' : 'NUEVO REGISTRO'}</span>
+                <h2 id="inventory-modal-title" className="font-serif fw-bold text-daurea-espresso mb-0">
+                  {editingProduct ? 'Editar producto' : 'Agregar producto'}
+                </h2>
               </div>
+              <button
+                type="button"
+                className="btn-close"
+                aria-label="Cerrar"
+                onClick={() => setShowModal(false)}
+                disabled={saving}
+              />
+            </div>
               <form onSubmit={handleSaveProduct}>
-                <div className="modal-body">
+                <div className="inventory-modal-body">
+                  {formError && <div className="alert alert-danger py-2" role="alert">{formError}</div>}
                   <div className="mb-3">
-                    <label className="form-label small fw-bold text-muted">Nombre del Producto</label>
+                    <label className="form-label small fw-bold text-muted" htmlFor="product-name">Nombre del producto</label>
                     <input 
+                      id="product-name"
                       type="text" 
                       className="form-control" 
                       required
+                      maxLength={120}
                       value={formData.name}
                       onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                      placeholder="Ej: Anillo Solitario Plata 925"
+                      placeholder="Ej.: Anillo solitario de plata"
+                    />
+                  </div>
+                  <div className="mb-3">
+                    <label className="form-label small fw-bold text-muted" htmlFor="product-description">Detalle del producto</label>
+                    <textarea
+                      id="product-description"
+                      className="form-control"
+                      rows={3}
+                      maxLength={1000}
+                      value={formData.description}
+                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                      placeholder="Describe el diseño, acabado u otros detalles importantes."
                     />
                   </div>
                   <div className="row">
                     <div className="col-md-6 mb-3">
-                      <label className="form-label small fw-bold text-muted">Precio (CLP)</label>
+                      <label className="form-label small fw-bold text-muted" htmlFor="product-price">Precio (CLP)</label>
                       <input 
+                        id="product-price"
                         type="number" 
                         className="form-control" 
                         required
+                        min="0"
+                        step="1"
                         value={formData.price}
                         onChange={(e) => setFormData({ ...formData, price: e.target.value })}
                         placeholder="24990"
                       />
                     </div>
                     <div className="col-md-6 mb-3">
-                      <label className="form-label small fw-bold text-muted">Stock Inicial</label>
+                      <label className="form-label small fw-bold text-muted" htmlFor="product-stock">Stock</label>
                       <input 
+                        id="product-stock"
                         type="number" 
                         className="form-control" 
                         required
+                        min="0"
+                        step="1"
                         value={formData.stock}
                         onChange={(e) => setFormData({ ...formData, stock: e.target.value })}
                         placeholder="10"
@@ -289,52 +612,83 @@ export default function AdminProductosPage() {
                     </div>
                   </div>
                   <div className="row">
-                    <div className="col-md-6 mb-3">
-                      <label className="form-label small fw-bold text-muted">Material</label>
-                      <select 
+                    <div className="col-md-4 mb-3">
+                      <label className="form-label small fw-bold text-muted" htmlFor="product-gender">Público</label>
+                      <select
+                        id="product-gender"
                         className="form-select"
-                        value={formData.material}
-                        onChange={(e) => setFormData({ ...formData, material: e.target.value })}
+                        required
+                        value={formData.gender}
+                        onChange={(e) => {
+                          const selected = PRODUCT_GENDERS.find(
+                            (option) => option.value === e.target.value
+                          );
+                          if (selected) setFormData({ ...formData, gender: selected.value });
+                        }}
                       >
-                        <option value="Plata 925">Plata 925</option>
-                        <option value="Acero Quirúrgico">Acero Quirúrgico</option>
+                        {PRODUCT_GENDERS.map((option) => (
+                          <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
                       </select>
                     </div>
-                    <div className="col-md-6 mb-3">
-                      <label className="form-label small fw-bold text-muted">Categoría</label>
-                      <select 
+                    <div className="col-md-4 mb-3">
+                      <label className="form-label small fw-bold text-muted" htmlFor="product-material">Material</label>
+                      <select
+                        id="product-material"
                         className="form-select"
-                        value={formData.category}
-                        onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                        required
+                        value={formData.materialId}
+                        onChange={(e) => setFormData({ ...formData, materialId: e.target.value })}
                       >
-                        <option value="Anillos">Anillos</option>
-                        <option value="Collares">Collares</option>
-                        <option value="Aros">Aros</option>
-                        <option value="Pulseras">Pulseras</option>
+                        <option value="" disabled>Selecciona un material</option>
+                        {materials.map((material) => (
+                          <option key={material.id} value={material.id}>{material.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-md-4 mb-3">
+                      <label className="form-label small fw-bold text-muted" htmlFor="product-category">Categoría</label>
+                      <select
+                        id="product-category"
+                        className="form-select"
+                        required
+                        value={formData.categoryId}
+                        onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
+                      >
+                        <option value="" disabled>Selecciona una categoría</option>
+                        {categories.map((category) => (
+                          <option key={category.id} value={category.id}>{category.name}</option>
+                        ))}
                       </select>
                     </div>
                   </div>
                   <div className="mb-3">
-                    <label className="form-label small fw-bold text-muted">URL de la Imagen</label>
+                    <label className="form-label small fw-bold text-muted" htmlFor="product-image-url">URL de la imagen</label>
                     <input 
-                      type="text" 
+                      id="product-image-url"
+                      type="url"
                       className="form-control" 
                       value={formData.imageUrl}
                       onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
                       placeholder="https://..."
                     />
+                    {formData.imageUrl.trim() && (
+                      <div className="inventory-image-preview mt-3">
+                        <img src={formData.imageUrl.trim()} alt="Vista previa del producto" />
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="modal-footer border-0 pt-0">
-                  <button type="button" className="btn btn-light" onClick={() => setShowModal(false)}>
+                <div className="inventory-modal-footer">
+                  <button type="button" className="btn btn-light" onClick={() => setShowModal(false)} disabled={saving}>
                     Cancelar
                   </button>
-                  <button type="submit" className="btn btn-daurea-gold text-white fw-semibold">
-                    {editingProduct ? 'Guardar Cambios' : 'Crear Producto'}
+                  <button type="submit" className="btn btn-daurea-gold text-white fw-semibold" disabled={saving}>
+                    {saving && <span className="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>}
+                    {saving ? 'Guardando...' : editingProduct ? 'Guardar cambios' : 'Crear producto'}
                   </button>
                 </div>
               </form>
-            </div>
           </div>
         </div>
       )}

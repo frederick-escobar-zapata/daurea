@@ -1,10 +1,16 @@
 // src/app/api/products/[id]/route.ts
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { authorizeAdminRequest, getAdminSessionEmail } from '@/lib/admin-auth';
+import { parseProductInput } from '@/lib/product-input';
 
 interface RouteContext {
   params: Promise<{ id: string }> | { id: string };
 }
+
+const FALLBACK_IMAGE =
+  'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop';
 
 export async function GET(request: Request, context: RouteContext) {
   try {
@@ -27,7 +33,7 @@ export async function GET(request: Request, context: RouteContext) {
       ...product,
       images: product.images.length > 0
         ? product.images 
-        : ['https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop']
+        : [FALLBACK_IMAGE]
     };
 
     return NextResponse.json(formattedProduct, { status: 200 });
@@ -39,51 +45,113 @@ export async function GET(request: Request, context: RouteContext) {
 }
 
 export async function PUT(request: Request, context: RouteContext) {
+  const authError = authorizeAdminRequest(request, true);
+  if (authError) return authError;
+
   try {
     const params = await Promise.resolve(context.params);
     const idParam = params.id;
-    const body = await request.json();
-    const { name, description, price, stock, material, category, imageUrl } = body;
+    const parsed = parseProductInput(await request.json());
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
 
-    const updatedProduct = await prisma.product.update({
-      where: { id: idParam },
-      data: {
-        name,
-        description,
-        price: parseFloat(price),
-        stock: parseInt(stock),
-        images: imageUrl ? [imageUrl] : ['https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop'],
-        category: {
-          connectOrCreate: {
-            where: { name: category },
-            create: { name: category, slug: category.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, '-') }
-          }
+    const { name, description, price, stock, gender, categoryId, materialId, imageUrl } =
+      parsed.data;
+    const [category, material] = await Promise.all([
+      prisma.category.findUnique({ where: { id: categoryId }, select: { id: true } }),
+      prisma.material.findUnique({ where: { id: materialId }, select: { id: true } }),
+    ]);
+
+    if (!category) {
+      return NextResponse.json({ error: 'La categoría seleccionada no existe.' }, { status: 400 });
+    }
+    if (!material) {
+      return NextResponse.json({ error: 'El material seleccionado no existe.' }, { status: 400 });
+    }
+
+    const updatedProduct = await prisma.$transaction(async (transaction) => {
+      const current = await transaction.product.findUnique({
+        where: { id: idParam },
+        select: { stock: true, name: true },
+      });
+      if (!current) throw new Error('PRODUCT_NOT_FOUND');
+
+      const product = await transaction.product.update({
+        where: { id: idParam },
+        data: {
+          name,
+          description,
+          price,
+          stock,
+          gender,
+          images: imageUrl ? [imageUrl] : [],
+          category: { connect: { id: categoryId } },
+          material: { connect: { id: materialId } },
         },
-        material: {
-          connectOrCreate: {
-            where: { name: material },
-            create: { name: material }
-          }
-        }
-      },
-      include: { category: true, material: true }
-    });
+        include: { category: true, material: true },
+      });
 
-    return NextResponse.json(updatedProduct);
+      if (current.stock !== stock) {
+        await transaction.inventoryMovement.create({
+          data: {
+            productId: idParam,
+            productName: product.name,
+            type: 'ADJUSTMENT',
+            quantity: Math.abs(stock - current.stock),
+            stockBefore: current.stock,
+            stockAfter: stock,
+            reason: 'Ajuste de stock al editar producto',
+            createdBy: getAdminSessionEmail(request),
+          },
+        });
+      }
+
+      return product;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    return NextResponse.json({
+      ...updatedProduct,
+      images: updatedProduct.images.length > 0 ? updatedProduct.images : [FALLBACK_IMAGE],
+    });
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Error desconocido';
-    return NextResponse.json({ error: 'Error al actualizar', details: errorMessage }, { status: 500 });
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'El cuerpo de la solicitud no es JSON válido.' }, { status: 400 });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
+    }
+    if (error instanceof Error && error.message === 'PRODUCT_NOT_FOUND') {
+      return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      return NextResponse.json({ error: 'El inventario cambió durante la operación. Actualiza e inténtalo nuevamente.' }, { status: 409 });
+    }
+    console.error('Error al actualizar el producto:', error);
+    return NextResponse.json({ error: 'Error al actualizar el producto.' }, { status: 500 });
   }
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
+  const authError = authorizeAdminRequest(request, true);
+  if (authError) return authError;
+
   try {
     const params = await Promise.resolve(context.params);
     const idParam = params.id;
     await prisma.product.delete({ where: { id: idParam } });
     return NextResponse.json({ message: 'Eliminado correctamente' });
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Error desconocido';
-    return NextResponse.json({ error: 'Error al eliminar', details: errorMessage }, { status: 500 });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      return NextResponse.json(
+        { error: 'No se puede eliminar un producto asociado a pedidos existentes.' },
+        { status: 409 }
+      );
+    }
+    console.error('Error al eliminar el producto:', error);
+    return NextResponse.json({ error: 'Error al eliminar el producto.' }, { status: 500 });
   }
 }

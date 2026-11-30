@@ -16,11 +16,11 @@ export default function CheckoutSuccessPage() {
             </div>
 
             <h1 className="font-serif fw-bold text-daurea-espresso mb-3">
-              ¡Pedido Enviado con Éxito!
+              ¡Pedido registrado!
             </h1>
 
             <p className="text-muted mb-4">
-              Muchas gracias por confiar en **D'ÁUREA**. Tu solicitud de pedido ha sido redactada y enviada a través de WhatsApp. Nos pondremos en contacto contigo a la brevedad para coordinar el pago por transferencia y los detalles de tu despacho con envoltorio de regalo corporativo.
+              Gracias por confiar en D&apos;ÁUREA. Tu pedido quedó pendiente de pago; completa el envío del mensaje en WhatsApp para coordinar la transferencia y el despacho.
             </p>
 
             <div className="d-flex flex-column gap-2">

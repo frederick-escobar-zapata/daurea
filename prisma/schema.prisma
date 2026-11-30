@@ -22,21 +22,29 @@ model Material {
   createdAt DateTime  @default(now())
 }
 
+enum ProductGender {
+  HOMBRE
+  MUJER
+  UNISEX
+}
+
 model Product {
-  id          String      @id @default(uuid())
-  name        String
-  description String?
-  price       Float
-  stock       Int         @default(0)
-  images      String[]    // URLs o rutas de las imágenes
-  isFeatured  Boolean     @default(false)
-  categoryId  String
-  category    Category    @relation(fields: [categoryId], references: [id])
-  materialId  String
-  material    Material    @relation(fields: [materialId], references: [id])
-  orderItems  OrderItem[]
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id                 String              @id @default(uuid())
+  name               String
+  description        String?
+  price              Float
+  stock              Int                 @default(0)
+  images             String[] // URLs o rutas de las imágenes
+  isFeatured         Boolean             @default(false)
+  gender             ProductGender       @default(UNISEX)
+  categoryId         String
+  category           Category            @relation(fields: [categoryId], references: [id])
+  materialId         String
+  material           Material            @relation(fields: [materialId], references: [id])
+  orderItems         OrderItem[]
+  inventoryMovements InventoryMovement[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 }
 
 model User {
@@ -50,21 +58,45 @@ model User {
 }
 
 model Order {
-  id          String      @id @default(uuid())
-  userId      String
-  user        User        @relation(fields: [userId], references: [id])
-  total       Float
-  status      String      @default("PENDING") // PENDING, PAID, SHIPPED, DELIVERED
-  items       OrderItem[]
-  createdAt   DateTime    @default(now())
+  id                 String              @id @default(uuid())
+  userId             String?
+  user               User?               @relation(fields: [userId], references: [id])
+  customerName       String?
+  customerPhone      String?
+  shippingAddress    String?
+  total              Float
+  status             String              @default("PENDING") // PENDING, PAID, SHIPPED, DELIVERED, CANCELLED
+  items              OrderItem[]
+  inventoryMovements InventoryMovement[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 }
 
 model OrderItem {
-  id        String   @id @default(uuid())
+  id        String  @id @default(uuid())
   orderId   String
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   productId String
-  product   Product  @relation(fields: [productId], references: [id])
+  product   Product @relation(fields: [productId], references: [id])
   quantity  Int
   price     Float
+}
+
+model InventoryMovement {
+  id          String   @id @default(uuid())
+  productId   String?
+  product     Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName String
+  orderId     String?
+  order       Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  type        String
+  quantity    Int
+  stockBefore Int
+  stockAfter  Int
+  reason      String
+  createdBy   String?
+  createdAt   DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@index([orderId])
 }

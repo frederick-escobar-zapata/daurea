@@ -1,0 +1,4 @@
+CREATE TYPE "ProductGender" AS ENUM ('HOMBRE', 'MUJER', 'UNISEX');
+
+ALTER TABLE "Product"
+ADD COLUMN "gender" "ProductGender" NOT NULL DEFAULT 'UNISEX';

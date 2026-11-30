@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useWishlist, type WishlistItem } from '@/context/WishlistContext';
 import { useCart } from '@/context/CartContext';
 import { useToast } from '@/context/ToastContext';
+import { getProductGenderLabel } from '@/lib/product-types';
 
 export default function FavoritosPage() {
   const { wishlist, toggleWishlist } = useWishlist();
@@ -19,7 +20,8 @@ export default function FavoritosPage() {
       name: item.name,
       price: item.price,
       material: item.material,
-      imageUrl: item.imageUrl
+      imageUrl: item.imageUrl,
+      gender: item.gender,
     });
     showToast(`"${item.name}" se ha movido al carrito.`);
   };
@@ -78,7 +80,7 @@ export default function FavoritosPage() {
                   </div>
                   <div className="card-body d-flex flex-column">
                     <span className="badge wishlist-material-label text-uppercase align-self-start mb-2 text-white">
-                      {item.material}
+                      {item.material}{item.gender ? ` • ${getProductGenderLabel(item.gender)}` : ''}
                     </span>
                     <h5 className="fw-bold text-dark mb-2">{item.name}</h5>
                     <p className="fw-bold fs-5 mb-3 text-dark">${item.price.toLocaleString('es-CL')}</p>

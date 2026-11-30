@@ -4,31 +4,79 @@
 import React from 'react';
 import Link from 'next/link';
 import { useCart } from '@/context/CartContext';
+import { getProductGenderLabel } from '@/lib/product-types';
 
 export default function CarritoPage() {
   const { cart, updateQuantity, removeFromCart, clearCart, subtotal } = useCart();
+  const [customerName, setCustomerName] = React.useState('');
+  const [customerPhone, setCustomerPhone] = React.useState('');
+  const [shippingAddress, setShippingAddress] = React.useState('');
+  const [checkoutError, setCheckoutError] = React.useState<string | null>(null);
+  const [submittingOrder, setSubmittingOrder] = React.useState(false);
 
-  // Función para procesar y enviar el pedido por WhatsApp
-  // Función para procesar, vaciar el carrito y enviar por WhatsApp
-const handleWhatsAppCheckout = () => {
-    const phoneNumber = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "56900000000";
+  const handleWhatsAppCheckout = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submittingOrder) return;
 
-    const itemsDescription = cart
-      .map((item) => `- ${item.quantity}x ${item.name} (${item.material}) - $${(item.price * item.quantity).toLocaleString('es-CL')}`)
-      .join('%0A');
+    setCheckoutError(null);
+    setSubmittingOrder(true);
+    const whatsappWindow = window.open('about:blank', '_blank');
+    if (!whatsappWindow) {
+      setCheckoutError('Permite las ventanas emergentes para continuar por WhatsApp.');
+      setSubmittingOrder(false);
+      return;
+    }
 
-    const formattedTotal = subtotal.toLocaleString('es-CL');
+    try {
+      const response = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName,
+          customerPhone,
+          shippingAddress,
+          items: cart.map((item) => ({ productId: item.id, quantity: item.quantity })),
+        }),
+      });
+      const result = await response.json() as {
+        id?: string;
+        total?: number;
+        error?: string;
+        items?: { quantity: number; price: number; product: { name: string; material: { name: string } } }[];
+      };
+      if (!response.ok || !result.id || typeof result.total !== 'number' || !Array.isArray(result.items)) {
+        throw new Error(result.error || 'No se pudo registrar el pedido.');
+      }
 
-    const message = `*¡Hola D'ÁUREA!* ✨%0A%0AMe gustaría confirmar el siguiente pedido:%0A${itemsDescription}%0A%0A*Total a pagar:* $${formattedTotal}%0A%0A*Mis datos de envío:*%0ANombre:%0ADirección (Calle, número, comuna/región):%0A%0A¡Quedo atenta/o para coordinar el pago por transferencia! 💍`;
+      const businessPhone = (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '56900000000').replace(/\D/g, '');
+      const orderReference = result.id.slice(0, 8).toUpperCase();
+      const itemsDescription = result.items
+        .map((item) => `- ${item.quantity}x ${item.product.name} (${item.product.material.name}) - $${(item.price * item.quantity).toLocaleString('es-CL')}`)
+        .join('\n');
+      const message = [
+        `*¡Hola D'ÁUREA!*`,
+        '',
+        `Quiero confirmar el pedido *#${orderReference}*:`,
+        itemsDescription,
+        '',
+        `*Total registrado:* $${result.total.toLocaleString('es-CL')}`,
+        `*Nombre:* ${customerName.trim()}`,
+        `*Teléfono:* ${customerPhone.trim()}`,
+        `*Dirección:* ${shippingAddress.trim()}`,
+        '',
+        'Quedo atenta/o para coordinar el pago por transferencia.',
+      ].join('\n');
 
-    const whatsappUrl = `https://wa.me/${phoneNumber}?text=${message}`;
-    window.open(whatsappUrl, '_blank');
-
-    // 1. Vaciar el carrito de compras
-    clearCart();
-
-    // 2. Redirigir a la nueva página de éxito informativa
-    window.location.href = '/checkout-success';
+      clearCart();
+      whatsappWindow.opener = null;
+      whatsappWindow.location.href = `https://wa.me/${businessPhone}?text=${encodeURIComponent(message)}`;
+      window.location.href = `/checkout-success?pedido=${encodeURIComponent(result.id)}`;
+    } catch (error) {
+      whatsappWindow.close();
+      console.error('Error al registrar el pedido:', error);
+      setCheckoutError(error instanceof Error ? error.message : 'No se pudo registrar el pedido.');
+      setSubmittingOrder(false);
+    }
   };
 
   if (cart.length === 0) {
@@ -70,6 +118,11 @@ const handleWhatsAppCheckout = () => {
                 <div className="flex-grow-1">
                   <h5 className="fw-bold text-daurea-espresso mb-1">{item.name}</h5>
                   <span className="badge bg-light text-muted border mb-2">{item.material}</span>
+                  {item.gender && (
+                    <span className="badge bg-light text-muted border mb-2 ms-1">
+                      {getProductGenderLabel(item.gender)}
+                    </span>
+                  )}
                   <p className="text-daurea-gold fw-semibold m-0">${item.price.toLocaleString('es-CL')} c/u</p>
                 </div>
 
@@ -135,15 +188,69 @@ const handleWhatsAppCheckout = () => {
               <span className="text-daurea-gold">${subtotal.toLocaleString('es-CL')}</span>
             </div>
 
-            {/* BOTÓN DE WHATSAPP */}
-            <button
-              className="btn btn-success w-100 py-3 fw-semibold text-uppercase text-white shadow-sm rounded-2 mb-3 d-flex align-items-center justify-content-center gap-2"
-              style={{ backgroundColor: '#25D366', borderColor: '#25D366' }}
-              onClick={handleWhatsAppCheckout}
-            >
-              <i className="bi bi-whatsapp fs-5"></i>
-              <span>Finalizar por WhatsApp 💬</span>
-            </button>
+            <form onSubmit={handleWhatsAppCheckout} className="d-flex flex-column gap-3">
+              <div>
+                <label className="form-label small fw-semibold" htmlFor="checkout-name">Nombre completo</label>
+                <input
+                  id="checkout-name"
+                  className="form-control"
+                  type="text"
+                  autoComplete="name"
+                  minLength={2}
+                  maxLength={100}
+                  required
+                  value={customerName}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                />
+              </div>
+              <div>
+                <label className="form-label small fw-semibold" htmlFor="checkout-phone">Teléfono de contacto</label>
+                <input
+                  id="checkout-phone"
+                  className="form-control"
+                  type="tel"
+                  autoComplete="tel"
+                  minLength={7}
+                  maxLength={25}
+                  required
+                  value={customerPhone}
+                  onChange={(event) => setCustomerPhone(event.target.value)}
+                />
+              </div>
+              <div>
+                <label className="form-label small fw-semibold" htmlFor="checkout-address">Dirección de despacho</label>
+                <textarea
+                  id="checkout-address"
+                  className="form-control"
+                  rows={2}
+                  autoComplete="street-address"
+                  minLength={5}
+                  maxLength={300}
+                  required
+                  value={shippingAddress}
+                  onChange={(event) => setShippingAddress(event.target.value)}
+                  placeholder="Calle, número, comuna y región"
+                />
+              </div>
+
+              {checkoutError && <div className="alert alert-danger py-2 mb-0" role="alert">{checkoutError}</div>}
+
+              <p className="small text-muted mb-0">
+                Al continuar se registrará un pedido pendiente. El stock se descuenta al confirmar el pago.
+              </p>
+              <button
+                type="submit"
+                className="btn btn-success w-100 py-3 fw-semibold text-uppercase text-white shadow-sm rounded-2 d-flex align-items-center justify-content-center gap-2"
+                style={{ backgroundColor: '#25D366', borderColor: '#25D366' }}
+                disabled={submittingOrder}
+              >
+                {submittingOrder ? (
+                  <><span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span><span>Registrando pedido…</span></>
+                ) : (
+                  <><i className="bi bi-whatsapp fs-5"></i><span>Finalizar por WhatsApp</span></>
+                )}
+              </button>
+            </form>
 
             <div className="text-center small text-muted">
               <span>✨ Atención personalizada y segura</span>

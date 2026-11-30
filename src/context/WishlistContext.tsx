@@ -3,6 +3,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
+import type { ProductGender } from '@/lib/product-types';
 
 export interface WishlistItem {
   id: string;
@@ -10,6 +11,7 @@ export interface WishlistItem {
   price: number;
   material: string;
   imageUrl: string;
+  gender?: ProductGender;
 }
 
 interface WishlistContextType {

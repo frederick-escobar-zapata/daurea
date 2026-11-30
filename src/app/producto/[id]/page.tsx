@@ -5,18 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useCart } from '@/context/CartContext';
 import { useToast } from '@/context/ToastContext';
-
-interface Product {
-  id: string;
-  name: string;
-  description?: string;
-  price: number;
-  stock: number;
-  images?: string[];
-  imageUrl?: string;
-  category?: { name: string };
-  material?: { name: string };
-}
+import { getProductGenderLabel, type Product } from '@/lib/product-types';
 
 export default function ProductoDetallePage() {
   const params = useParams();
@@ -53,13 +42,14 @@ export default function ProductoDetallePage() {
   const handleAddToCart = () => {
     if (!product) return;
 
-    const mainImage = product.images?.[0] || product.imageUrl || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop';
+    const mainImage = product.images[0] || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop';
     addToCart({
       id: product.id,
       name: product.name,
       price: product.price,
       material: product.material?.name || 'Plata / Acero',
       imageUrl: mainImage,
+      gender: product.gender,
     }, quantity);
 
     showToast(`¡${quantity} unidad(es) de "${product.name}" agregadas al carrito!`);
@@ -83,9 +73,9 @@ export default function ProductoDetallePage() {
     );
   }
 
-  const mainImage = product.images?.[0] || product.imageUrl || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop';
-  const categoryName = typeof product.category === 'object' ? product.category?.name : 'Joyería';
-  const materialName = typeof product.material === 'object' ? product.material?.name : 'Plata / Acero';
+  const mainImage = product.images[0] || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop';
+  const categoryName = product.category?.name || 'Joyería';
+  const materialName = product.material?.name || 'Plata / Acero';
 
   return (
     <div className="container py-5">
@@ -103,7 +93,7 @@ export default function ProductoDetallePage() {
 
         <div className="col-md-6">
           <span className="text-uppercase small text-muted tracking-wider fw-semibold">
-            {categoryName} • {materialName}
+            {categoryName} • {materialName} • {getProductGenderLabel(product.gender)}
           </span>
           <h1 className="font-serif fw-bold text-daurea-espresso display-5 mt-1 mb-2">
             {product.name}

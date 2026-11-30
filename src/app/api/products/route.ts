@@ -1,62 +1,90 @@
 // src/app/api/products/route.ts
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { authorizeAdminRequest, getAdminSessionEmail } from '@/lib/admin-auth';
+import { parseProductInput } from '@/lib/product-input';
 
-// Patrón Singleton para evitar múltiples instancias de PrismaClient en desarrollo
-const globalForPrisma = global as unknown as { prisma: PrismaClient };
-
-const prisma =
-  globalForPrisma.prisma ||
-  new PrismaClient({
-    log: ['error'],
-  });
-
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
-
-interface CategoryType {
-  id: string | number;
-  name: string;
-  slug?: string;
-}
-
-interface MaterialType {
-  id: string | number;
-  name: string;
-}
-
-interface ProductFromDB {
-  id: string;
-  name: string;
-  slug?: string;
-  description?: string | null;
-  price: number;
-  stock: number;
-  imageUrl?: string | null;
-  images?: string[];
-  category?: CategoryType;
-  material?: MaterialType;
-  createdAt?: Date;
-}
+const FALLBACK_IMAGE =
+  'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop';
 
 // GET: Obtener todos los productos desde la Base de Datos de forma segura
-export async function GET() {
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const adminOnly = searchParams.get('admin') === 'true';
+  if (adminOnly) {
+    const authError = authorizeAdminRequest(request);
+    if (authError) return authError;
+  }
+
+  const paginationRequested = searchParams.has('page') || searchParams.has('limit');
+  const pageValue = searchParams.get('page');
+  const limitValue = searchParams.get('limit');
+  const page = pageValue === null ? 1 : Number(pageValue);
+  const limit = limitValue === null ? 10 : Number(limitValue);
+
+  if (
+    (pageValue !== null && (!/^[1-9]\d*$/.test(pageValue) || !Number.isSafeInteger(page))) ||
+    (limitValue !== null && (!/^[1-9]\d*$/.test(limitValue) || !Number.isSafeInteger(limit))) ||
+    limit > 50 ||
+    !Number.isSafeInteger((page - 1) * limit)
+  ) {
+    return NextResponse.json(
+      { error: 'Los parámetros de paginación deben ser enteros positivos; el límite máximo es 50.' },
+      { status: 400 }
+    );
+  }
+
   try {
+    const featuredOnly = searchParams.get('featured') === 'true';
+    const where = featuredOnly ? { isFeatured: true } : undefined;
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+
+    if (paginationRequested) {
+      const [total, paginatedProducts] = await prisma.$transaction([
+        prisma.product.count({ where }),
+        prisma.product.findMany({
+          where,
+          include: {
+            category: true,
+            material: true,
+          },
+          orderBy,
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+      ]);
+
+      const formattedProducts = paginatedProducts.map((product) => ({
+        ...product,
+        images: product.images.length > 0 ? product.images : [FALLBACK_IMAGE],
+      }));
+
+      return NextResponse.json({
+        products: formattedProducts,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      }, adminOnly ? { headers: { 'Cache-Control': 'private, no-store' } } : undefined);
+    }
+
     const products = await prisma.product.findMany({
+      where,
       include: {
         category: true,
         material: true,
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy,
     });
 
-    const formattedProducts = products.map((p: ProductFromDB) => ({
-      ...p,
-      images: p.images && p.images.length > 0 
-        ? p.images 
-        : [p.imageUrl || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop']
+    const formattedProducts = products.map((product) => ({
+      ...product,
+      images: product.images.length > 0 ? product.images : [FALLBACK_IMAGE],
     }));
 
-    return NextResponse.json(formattedProducts, { status: 200 });
+    return NextResponse.json(formattedProducts, adminOnly
+      ? { headers: { 'Cache-Control': 'private, no-store' } }
+      : undefined);
   } catch (error) {
     console.error('Error al obtener productos de la BD:', error);
     return NextResponse.json(
@@ -68,46 +96,77 @@ export async function GET() {
 
 // POST: Crear un nuevo producto desde el Panel Administrativo
 export async function POST(request: Request) {
+  const authError = authorizeAdminRequest(request, true);
+  if (authError) return authError;
+
   try {
-    const body = await request.json();
-    const { name, description, price, stock, material, category, imageUrl } = body;
+    const parsed = parseProductInput(await request.json());
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
 
-    const slug = name
-      .toLowerCase()
-      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
+    const { name, description, price, stock, gender, categoryId, materialId, imageUrl } =
+      parsed.data;
+    const [category, material] = await Promise.all([
+      prisma.category.findUnique({ where: { id: categoryId }, select: { id: true } }),
+      prisma.material.findUnique({ where: { id: materialId }, select: { id: true } }),
+    ]);
 
-    const newProduct = await prisma.product.create({
-      data: {
-        name,
-        slug,
-        description: description || '',
-        price: parseFloat(price),
-        stock: parseInt(stock),
-        images: imageUrl ? [imageUrl] : ['https://images.unsplash.com/photo-1605100804763-247f67b3557e?q=80&w=800&auto=format&fit=crop'],
-        category: {
-          connectOrCreate: {
-            where: { name: category },
-            create: { name: category, slug: category.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, '-') }
-          }
+    if (!category) {
+      return NextResponse.json({ error: 'La categoría seleccionada no existe.' }, { status: 400 });
+    }
+    if (!material) {
+      return NextResponse.json({ error: 'El material seleccionado no existe.' }, { status: 400 });
+    }
+
+    const newProduct = await prisma.$transaction(async (transaction) => {
+      const product = await transaction.product.create({
+        data: {
+          name,
+          description,
+          price,
+          stock,
+          gender,
+          images: imageUrl ? [imageUrl] : [],
+          category: { connect: { id: categoryId } },
+          material: { connect: { id: materialId } },
         },
-        material: {
-          connectOrCreate: {
-            where: { name: material },
-            create: { name: material }
-          }
-        }
-      },
-      include: {
-        category: true,
-        material: true
+        include: {
+          category: true,
+          material: true,
+        },
+      });
+
+      if (stock > 0) {
+        await transaction.inventoryMovement.create({
+          data: {
+            productId: product.id,
+            productName: product.name,
+            type: 'INITIAL',
+            quantity: stock,
+            stockBefore: 0,
+            stockAfter: stock,
+            reason: 'Stock inicial al crear producto',
+            createdBy: getAdminSessionEmail(request),
+          },
+        });
       }
+
+      return product;
     });
 
-    return NextResponse.json(newProduct, { status: 201 });
+    return NextResponse.json(
+      {
+        ...newProduct,
+        images: newProduct.images.length > 0 ? newProduct.images : [FALLBACK_IMAGE],
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error('Error al crear el producto en la BD:', error);
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'El cuerpo de la solicitud no es JSON válido.' }, { status: 400 });
+    }
     return NextResponse.json(
       { error: 'Error al crear el producto' },
       { status: 500 }
