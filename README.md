@@ -1,75 +1,42 @@
-# React + TypeScript + Vite
+# Daurea
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplicación de tienda en Next.js con catálogo, pedidos, panel de administración y PostgreSQL mediante Prisma.
 
-Currently, two official plugins are available:
+## Despliegue en Vercel
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Sube este repositorio a GitHub e impórtalo desde **Vercel → Add New → Project**. Vercel detectará Next.js automáticamente. Deja el directorio raíz como `.`.
+2. Crea una base de datos PostgreSQL accesible desde Vercel. No uses la base de datos local de desarrollo para producción.
+3. Antes del primer despliegue, configura las variables de entorno de producción en **Project Settings → Environment Variables**:
 
-## React Compiler
+   | Variable | Requerida | Descripción |
+   | --- | --- | --- |
+   | `DATABASE_URL` | Sí | URL PostgreSQL agrupada (pooled) para las consultas de la aplicación. |
+   | `DIRECT_URL` | Sí | URL PostgreSQL directa, sin pooler, para las migraciones Prisma. |
+   | `ADMIN_EMAIL` | Sí | Correo para iniciar sesión como administrador. |
+   | `ADMIN_PASSWORD` | Sí | Contraseña única de al menos 16 caracteres. |
+   | `AUTH_SECRET` | Sí | Secreto aleatorio de al menos 32 bytes. |
+   | `NEXT_PUBLIC_WHATSAPP_NUMBER` | No | Número del negocio con código de país; solo dígitos. |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+   Genera `AUTH_SECRET` localmente con `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. No publiques ni incluyas estos valores en Git.
 
-## Expanding the ESLint configuration
+4. En Vercel, configura `DATABASE_URL` con la URL agrupada (pooled) y `DIRECT_URL` con la URL directa (unpooled) que proporciona Neon. Mantén ambas como variables sensibles.
+5. Aplica las migraciones existentes a la base de producción antes de que la aplicación la use:
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+   ```sh
+   npx prisma migrate deploy
+   ```
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+   Ejecuta el comando desde un entorno seguro donde ambas variables apunten a la base de producción. No uses `prisma db push` en producción.
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+6. Deja el comando de build como `npm run build` (o `npx prisma generate && npm run build`) y despliega. Vercel usará `npm ci` para instalar dependencias. En cada actualización de esquema, aplica primero las migraciones pendientes y luego despliega el código.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Las variables deben configurarse para el entorno **Production** de Vercel; configura también **Preview** si quieres que las ramas de prueba se conecten a un entorno de base de datos separado.
 
+## Desarrollo local
+
+```sh
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+Configura tus variables locales en `.env`; usa `.env.example` como referencia. Para migraciones locales, `DIRECT_URL` puede ser la misma URL que `DATABASE_URL` si tu base local no usa pooler. Luego aplica cambios con `npx prisma migrate dev`.
