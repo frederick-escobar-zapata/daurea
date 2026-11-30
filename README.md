@@ -20,7 +20,7 @@ Aplicación de tienda en Next.js con catálogo, pedidos, panel de administració
    Genera `AUTH_SECRET` localmente con `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. No publiques ni incluyas estos valores en Git.
 
 4. Conecta Neon al proyecto desde el Marketplace; la integración agrega `DATABASE_URL` (pooled) y `DATABASE_URL_UNPOOLED` (directa) como variables sensibles. Activa Preview Branching para que cada Preview tenga su propia rama de base de datos.
-5. Configura el comando de build de Vercel como `npx prisma migrate deploy && npm run build`. Así las migraciones versionadas se aplican a la rama de base de datos del entorno antes de compilar. No uses `prisma db push` en producción.
+5. Configura el comando de build de Vercel como `npx prisma migrate deploy && npm run build`. Así las migraciones versionadas se aplican a la rama de base de datos del entorno antes de compilar; `npm run build` genera el cliente de Prisma antes de compilar Next.js. No uses `prisma db push` en producción.
 6. Despliega. Vercel usará `npm ci` para instalar dependencias. Mantén las credenciales de administrador solo en Production; configura `NEXT_PUBLIC_WHATSAPP_NUMBER` también en Preview si necesitas que aparezca allí.
 
 ## Desarrollo local
