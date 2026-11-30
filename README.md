@@ -11,7 +11,7 @@ Aplicación de tienda en Next.js con catálogo, pedidos, panel de administració
    | Variable | Requerida | Descripción |
    | --- | --- | --- |
    | `DATABASE_URL` | Sí | URL PostgreSQL agrupada (pooled) para las consultas de la aplicación. |
-   | `DIRECT_URL` | Sí | URL PostgreSQL directa, sin pooler, para las migraciones Prisma. |
+   | `DATABASE_URL_UNPOOLED` | Sí | URL PostgreSQL directa, sin pooler, para las migraciones Prisma. Neon la inyecta con la integración. |
    | `ADMIN_EMAIL` | Sí | Correo para iniciar sesión como administrador. |
    | `ADMIN_PASSWORD` | Sí | Contraseña única de al menos 16 caracteres. |
    | `AUTH_SECRET` | Sí | Secreto aleatorio de al menos 32 bytes. |
@@ -19,7 +19,7 @@ Aplicación de tienda en Next.js con catálogo, pedidos, panel de administració
 
    Genera `AUTH_SECRET` localmente con `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. No publiques ni incluyas estos valores en Git.
 
-4. En Vercel, configura `DATABASE_URL` con la URL agrupada (pooled) y `DIRECT_URL` con la URL directa (unpooled) que proporciona Neon. Mantén ambas como variables sensibles.
+4. Conecta Neon al proyecto desde el Marketplace; la integración agrega `DATABASE_URL` (pooled) y `DATABASE_URL_UNPOOLED` (directa) como variables sensibles.
 5. Aplica las migraciones existentes a la base de producción antes de que la aplicación la use:
 
    ```sh
@@ -39,4 +39,4 @@ npm ci
 npm run dev
 ```
 
-Configura tus variables locales en `.env`; usa `.env.example` como referencia. Para migraciones locales, `DIRECT_URL` puede ser la misma URL que `DATABASE_URL` si tu base local no usa pooler. Luego aplica cambios con `npx prisma migrate dev`.
+Configura tus variables locales en `.env`; usa `.env.example` como referencia. Para migraciones locales, `DATABASE_URL_UNPOOLED` puede ser la misma URL que `DATABASE_URL` si tu base local no usa pooler. Luego aplica cambios con `npx prisma migrate dev`.
