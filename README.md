@@ -6,7 +6,7 @@ Aplicación de tienda en Next.js con catálogo, pedidos, panel de administració
 
 1. Sube este repositorio a GitHub e impórtalo desde **Vercel → Add New → Project**. Vercel detectará Next.js automáticamente. Deja el directorio raíz como `.`.
 2. Crea una base de datos PostgreSQL accesible desde Vercel. No uses la base de datos local de desarrollo para producción.
-3. Antes del primer despliegue, configura las variables de entorno de producción en **Project Settings → Environment Variables**:
+3. Configura en **Project Settings → Environment Variables** las variables de aplicación para Production:
 
    | Variable | Requerida | Descripción |
    | --- | --- | --- |
@@ -19,18 +19,9 @@ Aplicación de tienda en Next.js con catálogo, pedidos, panel de administració
 
    Genera `AUTH_SECRET` localmente con `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. No publiques ni incluyas estos valores en Git.
 
-4. Conecta Neon al proyecto desde el Marketplace; la integración agrega `DATABASE_URL` (pooled) y `DATABASE_URL_UNPOOLED` (directa) como variables sensibles.
-5. Aplica las migraciones existentes a la base de producción antes de que la aplicación la use:
-
-   ```sh
-   npx prisma migrate deploy
-   ```
-
-   Ejecuta el comando desde un entorno seguro donde ambas variables apunten a la base de producción. No uses `prisma db push` en producción.
-
-6. Deja el comando de build como `npm run build` (o `npx prisma generate && npm run build`) y despliega. Vercel usará `npm ci` para instalar dependencias. En cada actualización de esquema, aplica primero las migraciones pendientes y luego despliega el código.
-
-Las variables deben configurarse para el entorno **Production** de Vercel; configura también **Preview** si quieres que las ramas de prueba se conecten a un entorno de base de datos separado.
+4. Conecta Neon al proyecto desde el Marketplace; la integración agrega `DATABASE_URL` (pooled) y `DATABASE_URL_UNPOOLED` (directa) como variables sensibles. Activa Preview Branching para que cada Preview tenga su propia rama de base de datos.
+5. Configura el comando de build de Vercel como `npx prisma migrate deploy && npm run build`. Así las migraciones versionadas se aplican a la rama de base de datos del entorno antes de compilar. No uses `prisma db push` en producción.
+6. Despliega. Vercel usará `npm ci` para instalar dependencias. Mantén las credenciales de administrador solo en Production; configura `NEXT_PUBLIC_WHATSAPP_NUMBER` también en Preview si necesitas que aparezca allí.
 
 ## Desarrollo local
 
