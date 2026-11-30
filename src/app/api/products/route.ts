@@ -36,7 +36,11 @@ export async function GET(request: Request) {
 
   try {
     const featuredOnly = searchParams.get('featured') === 'true';
-    const where = featuredOnly ? { isFeatured: true } : undefined;
+    const includeArchived = adminOnly && searchParams.get('includeArchived') === 'true';
+    const where = {
+      ...(!includeArchived ? { isActive: true } : {}),
+      ...(featuredOnly ? { isFeatured: true } : {}),
+    };
     const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
     if (paginationRequested) {

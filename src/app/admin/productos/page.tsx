@@ -13,7 +13,7 @@ import {
 
 async function fetchInventoryData() {
   const [productResponse, categoryResponse, materialResponse] = await Promise.all([
-    fetch('/api/products?admin=true'),
+    fetch('/api/products?admin=true&includeArchived=true'),
     fetch('/api/categories?admin=true'),
     fetch('/api/materials'),
   ]);
@@ -49,11 +49,12 @@ export default function AdminProductosPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [saving, setSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
+  const [changingProductStatusId, setChangingProductStatusId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [genderFilter, setGenderFilter] = useState<ProductGender | ''>('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out' | 'available'>('all');
+  const [productStatusFilter, setProductStatusFilter] = useState<'all' | 'active' | 'archived'>('active');
   const [formError, setFormError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<{
@@ -132,29 +133,39 @@ export default function AdminProductosPage() {
         .includes(query);
     const matchesCategory = !categoryFilter || product.category.id === categoryFilter;
     const matchesGender = !genderFilter || product.gender === genderFilter;
+    const matchesStatus =
+      productStatusFilter === 'all' ||
+      (productStatusFilter === 'active' && product.isActive) ||
+      (productStatusFilter === 'archived' && !product.isActive);
     const matchesStock =
       stockFilter === 'all' ||
       (stockFilter === 'low' && product.stock > 0 && product.stock <= 3) ||
       (stockFilter === 'out' && product.stock === 0) ||
       (stockFilter === 'available' && product.stock > 0);
 
-    return matchesSearch && matchesCategory && matchesGender && matchesStock;
+    return matchesSearch && matchesCategory && matchesGender && matchesStock && matchesStatus;
   });
 
-  const lowStockCount = products.filter((product) => product.stock > 0 && product.stock <= 3).length;
-  const outOfStockCount = products.filter((product) => product.stock === 0).length;
-  const totalUnits = products.reduce((total, product) => total + product.stock, 0);
-  const inventoryValue = products.reduce(
+  const activeProducts = products.filter((product) => product.isActive);
+  const archivedProducts = products.length - activeProducts.length;
+  const hasOnlyArchivedProducts = products.length > 0 && activeProducts.length === 0;
+  const lowStockCount = activeProducts.filter((product) => product.stock > 0 && product.stock <= 3).length;
+  const outOfStockCount = activeProducts.filter((product) => product.stock === 0).length;
+  const totalUnits = activeProducts.reduce((total, product) => total + product.stock, 0);
+  const inventoryValue = activeProducts.reduce(
     (total, product) => total + product.price * product.stock,
     0
   );
-  const hasActiveFilters = Boolean(search || categoryFilter || genderFilter || stockFilter !== 'all');
+  const hasActiveFilters = Boolean(
+    search || categoryFilter || genderFilter || stockFilter !== 'all' || productStatusFilter !== 'active'
+  );
 
   const clearFilters = () => {
     setSearch('');
     setCategoryFilter('');
     setGenderFilter('');
     setStockFilter('all');
+    setProductStatusFilter('active');
   };
 
   const handleOpenModal = (product?: Product) => {
@@ -239,26 +250,40 @@ export default function AdminProductosPage() {
     }
   };
 
-  const handleDeleteProduct = async (product: Product) => {
-    if (!confirm(`¿Eliminar "${product.name}" del inventario?`)) return;
+  const handleToggleProductStatus = async (product: Product) => {
+    const activating = !product.isActive;
+    const confirmation = activating
+      ? `¿Restaurar "${product.name}"? Volverá a aparecer en la tienda.`
+      : `¿Archivar "${product.name}"? Dejará de aparecer en la tienda y se conservará en los pedidos anteriores.`;
+    if (!confirm(confirmation)) return;
 
-    setDeletingProductId(product.id);
+    setChangingProductStatusId(product.id);
     setSuccessMessage(null);
     setLoadError(null);
     try {
-      const response = await fetch(`/api/products/${product.id}`, { method: 'DELETE' });
+      const response = await fetch(`/api/products/${product.id}`, {
+        method: activating ? 'PATCH' : 'DELETE',
+        ...(activating
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ isActive: true }),
+            }
+          : {}),
+      });
       const result = await response.json();
       if (!response.ok) {
-        throw new Error(result.error || 'No se pudo eliminar el producto.');
+        throw new Error(result.error || 'No se pudo actualizar el producto.');
       }
 
-      setProducts((current) => current.filter((item) => item.id !== product.id));
-      setSuccessMessage('Producto eliminado correctamente.');
+      setProducts((current) =>
+        current.map((item) => item.id === product.id ? { ...item, isActive: activating } : item)
+      );
+      setSuccessMessage(activating ? 'Producto restaurado correctamente.' : 'Producto archivado correctamente.');
     } catch (error) {
-      console.error('Error al eliminar:', error);
-      setLoadError(error instanceof Error ? error.message : 'Error de conexión al eliminar.');
+      console.error('Error al cambiar el estado del producto:', error);
+      setLoadError(error instanceof Error ? error.message : 'Error al actualizar el producto.');
     } finally {
-      setDeletingProductId(null);
+      setChangingProductStatusId(null);
     }
   };
 
@@ -332,25 +357,31 @@ export default function AdminProductosPage() {
       )}
 
       <section className="row g-3 mb-4" aria-label="Resumen del inventario">
-        <div className="col-6 col-xl-3">
+        <div className="col-6 col-xl">
           <div className="inventory-stat-card">
             <span className="inventory-stat-icon"><i className="bi bi-gem" aria-hidden="true"></i></span>
-            <div><span className="inventory-stat-label">Productos</span><strong>{products.length}</strong></div>
+            <div><span className="inventory-stat-label">Productos activos</span><strong>{activeProducts.length}</strong></div>
           </div>
         </div>
-        <div className="col-6 col-xl-3">
+        <div className="col-6 col-xl">
+          <div className="inventory-stat-card">
+            <span className="inventory-stat-icon"><i className="bi bi-archive" aria-hidden="true"></i></span>
+            <div><span className="inventory-stat-label">Productos archivados</span><strong>{archivedProducts}</strong></div>
+          </div>
+        </div>
+        <div className="col-6 col-xl">
           <div className="inventory-stat-card">
             <span className="inventory-stat-icon"><i className="bi bi-box-seam" aria-hidden="true"></i></span>
             <div><span className="inventory-stat-label">Unidades en stock</span><strong>{totalUnits.toLocaleString('es-CL')}</strong></div>
           </div>
         </div>
-        <div className="col-6 col-xl-3">
+        <div className="col-6 col-xl">
           <div className={`inventory-stat-card ${lowStockCount + outOfStockCount > 0 ? 'is-warning' : ''}`}>
             <span className="inventory-stat-icon"><i className="bi bi-exclamation-circle" aria-hidden="true"></i></span>
             <div><span className="inventory-stat-label">Requieren atención</span><strong>{lowStockCount + outOfStockCount}</strong></div>
           </div>
         </div>
-        <div className="col-6 col-xl-3">
+        <div className="col-6 col-xl">
           <div className="inventory-stat-card">
             <span className="inventory-stat-icon"><i className="bi bi-cash-coin" aria-hidden="true"></i></span>
             <div><span className="inventory-stat-label">Valor potencial del stock</span><strong>${inventoryValue.toLocaleString('es-CL')}</strong></div>
@@ -386,7 +417,7 @@ export default function AdminProductosPage() {
                 />
               </div>
             </div>
-            <div className="col-12 col-sm-4 col-lg-3">
+            <div className="col-12 col-sm-4 col-lg-2">
               <label className="visually-hidden" htmlFor="inventory-category">Filtrar por categoría</label>
               <select id="inventory-category" className="form-select" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
                 <option value="">Todas las categorías</option>
@@ -408,7 +439,7 @@ export default function AdminProductosPage() {
                 {PRODUCT_GENDERS.map((gender) => <option key={gender.value} value={gender.value}>{gender.label}</option>)}
               </select>
             </div>
-            <div className="col-12 col-sm-4 col-lg-3">
+            <div className="col-12 col-sm-4 col-lg-2">
               <label className="visually-hidden" htmlFor="inventory-stock">Filtrar por stock</label>
               <select
                 id="inventory-stock"
@@ -427,12 +458,31 @@ export default function AdminProductosPage() {
                 <option value="out">Agotados</option>
               </select>
             </div>
+            <div className="col-12 col-sm-4 col-lg-2">
+              <label className="visually-hidden" htmlFor="inventory-product-status">Filtrar por estado</label>
+              <select
+                id="inventory-product-status"
+                className="form-select"
+                value={productStatusFilter}
+                onChange={(event) => {
+                  const selected = event.target.value;
+                  if (selected === 'all' || selected === 'active' || selected === 'archived') {
+                    setProductStatusFilter(selected);
+                  }
+                }}
+              >
+                <option value="all">Todos los estados</option>
+                <option value="active">Activos</option>
+                <option value="archived">Archivados</option>
+              </select>
+            </div>
           </div>
         </div>
         <div className="table-responsive">
           <table className="table table-hover align-middle mb-0 inventory-table">
             <thead className="table-light text-uppercase fs-7 text-muted">
               <tr>
+                <th className="ps-3 text-center">N°</th>
                 <th className="ps-4">Producto</th>
                 <th>Público</th>
                 <th>Material</th>
@@ -445,20 +495,28 @@ export default function AdminProductosPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-5 text-muted">
+                  <td colSpan={8} className="text-center py-5 text-muted">
                     <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
                     Cargando inventario...
                   </td>
                 </tr>
               ) : filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-5">
+                  <td colSpan={8} className="text-center py-5">
                     <div className="inventory-empty-icon"><i className="bi bi-search" aria-hidden="true"></i></div>
                     <p className="fw-semibold text-daurea-espresso mb-1">
-                      {products.length === 0 ? 'Aún no hay productos' : 'No encontramos productos'}
+                      {products.length === 0
+                        ? 'Aún no hay productos'
+                        : hasOnlyArchivedProducts && productStatusFilter === 'active'
+                          ? 'No hay productos activos'
+                          : 'No encontramos productos'}
                     </p>
                     <p className="small text-muted mb-3">
-                      {products.length === 0 ? 'Agrega el primer producto para comenzar.' : 'Prueba con otros filtros o términos de búsqueda.'}
+                      {products.length === 0
+                        ? 'Agrega el primer producto para comenzar.'
+                        : hasOnlyArchivedProducts && productStatusFilter === 'active'
+                          ? 'Puedes revisar los productos archivados y restaurar el que corresponda.'
+                          : 'Prueba con otros filtros o términos de búsqueda.'}
                     </p>
                     {products.length === 0 ? (
                       <button
@@ -469,6 +527,20 @@ export default function AdminProductosPage() {
                       >
                         Crear primer producto
                       </button>
+                    ) : hasOnlyArchivedProducts && productStatusFilter === 'active' ? (
+                      <button
+                        type="button"
+                        className="btn btn-outline-secondary btn-sm"
+                        onClick={() => {
+                          setSearch('');
+                          setCategoryFilter('');
+                          setGenderFilter('');
+                          setStockFilter('all');
+                          setProductStatusFilter('archived');
+                        }}
+                      >
+                        Ver productos archivados
+                      </button>
                     ) : (
                       <button type="button" className="btn btn-outline-secondary btn-sm" onClick={clearFilters}>
                         Limpiar filtros
@@ -477,13 +549,19 @@ export default function AdminProductosPage() {
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((product) => (
-                  <tr key={product.id}>
+                filteredProducts.map((product, index) => (
+                  <tr key={product.id} className={product.isActive ? undefined : 'table-light'}>
+                    <td className="ps-3 text-center text-muted small">{index + 1}</td>
                     <td className="ps-4">
                       <div className="d-flex align-items-center gap-3">
                         <img className="inventory-product-image" src={product.images[0]} alt="" />
                         <div>
-                          <div className="fw-semibold text-daurea-espresso">{product.name}</div>
+                          <div className="fw-semibold text-daurea-espresso">
+                            {product.name}{' '}
+                            <span className={`badge ${product.isActive ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary'}`}>
+                              {product.isActive ? 'Activo' : 'Archivado'}
+                            </span>
+                          </div>
                           <small className="text-muted d-block inventory-description">
                             {product.description || 'Sin descripción'}
                           </small>
@@ -509,21 +587,21 @@ export default function AdminProductosPage() {
                         onClick={() => handleOpenModal(product)}
                         title={`Editar ${product.name}`}
                         aria-label={`Editar ${product.name}`}
-                        disabled={deletingProductId === product.id}
+                        disabled={changingProductStatusId === product.id}
                       >
                         <i className="bi bi-pencil" aria-hidden="true"></i>
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-light inventory-action-button text-danger"
-                        onClick={() => void handleDeleteProduct(product)}
-                        title={`Eliminar ${product.name}`}
-                        aria-label={`Eliminar ${product.name}`}
-                        disabled={deletingProductId === product.id}
+                        className={`btn btn-sm btn-light inventory-action-button ${product.isActive ? 'text-danger' : 'text-success'}`}
+                        onClick={() => void handleToggleProductStatus(product)}
+                        title={`${product.isActive ? 'Archivar' : 'Restaurar'} ${product.name}`}
+                        aria-label={`${product.isActive ? 'Archivar' : 'Restaurar'} ${product.name}`}
+                        disabled={changingProductStatusId === product.id}
                       >
-                        {deletingProductId === product.id
-                          ? <span className="spinner-border spinner-border-sm" role="status" aria-label="Eliminando" />
-                          : <i className="bi bi-trash" aria-hidden="true"></i>}
+                        {changingProductStatusId === product.id
+                          ? <span className="spinner-border spinner-border-sm" role="status" aria-label="Actualizando" />
+                          : <i className={`bi ${product.isActive ? 'bi-archive' : 'bi-arrow-counterclockwise'}`} aria-hidden="true"></i>}
                       </button>
                     </td>
                   </tr>
@@ -562,6 +640,8 @@ export default function AdminProductosPage() {
                       id="product-name"
                       type="text" 
                       className="form-control" 
+                      lang="es"
+                      spellCheck={true}
                       required
                       maxLength={120}
                       value={formData.name}
@@ -574,6 +654,8 @@ export default function AdminProductosPage() {
                     <textarea
                       id="product-description"
                       className="form-control"
+                      lang="es"
+                      spellCheck={true}
                       rows={3}
                       maxLength={1000}
                       value={formData.description}

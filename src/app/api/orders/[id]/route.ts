@@ -20,12 +20,57 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   try {
     const { id } = await Promise.resolve(context.params);
-    const body = await request.json() as { status?: unknown };
+    const body = await request.json() as {
+      status?: unknown;
+      cancellationReason?: unknown;
+      refundStatus?: unknown;
+    };
+    const actor = getAdminSessionEmail(request);
+
+    if (body.refundStatus !== undefined) {
+      if (body.refundStatus !== 'REFUNDED' || body.status !== undefined) {
+        return NextResponse.json({ error: 'El estado del reembolso no es válido.' }, { status: 400 });
+      }
+
+      const order = await prisma.$transaction(async (transaction) => {
+        const current = await transaction.order.findUnique({ where: { id } });
+        if (!current) throw new OrderUpdateError('Pedido no encontrado.', 404);
+        if (current.status !== 'CANCELLED' || current.refundStatus !== 'PENDING') {
+          throw new OrderUpdateError('Este pedido no tiene un reembolso pendiente.', 409);
+        }
+
+        return transaction.order.update({
+          where: { id },
+          data: {
+            refundStatus: 'REFUNDED',
+            refundCompletedAt: new Date(),
+            refundCompletedBy: actor,
+          },
+          include: {
+            items: { include: { product: { select: { id: true, name: true } } } },
+          },
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+      return NextResponse.json(order, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+
     if (!isOrderStatus(body.status)) {
       return NextResponse.json({ error: 'El estado del pedido no es válido.' }, { status: 400 });
     }
     const nextStatus = body.status;
-    const actor = getAdminSessionEmail(request);
+    let cancellationReason: string | undefined;
+    if (nextStatus === 'CANCELLED') {
+      if (typeof body.cancellationReason !== 'string') {
+        return NextResponse.json({ error: 'Indica el motivo de la cancelación.' }, { status: 400 });
+      }
+      cancellationReason = body.cancellationReason.trim();
+      if (cancellationReason.length < 3 || cancellationReason.length > 200) {
+        return NextResponse.json({ error: 'El motivo debe tener entre 3 y 200 caracteres.' }, { status: 400 });
+      }
+    } else if (body.cancellationReason !== undefined) {
+      return NextResponse.json({ error: 'El motivo solo se envía al cancelar un pedido.' }, { status: 400 });
+    }
 
     const order = await prisma.$transaction(async (transaction) => {
       const current = await transaction.order.findUnique({
@@ -70,9 +115,49 @@ export async function PATCH(request: Request, context: RouteContext) {
         }
       }
 
+      if (nextStatus === 'CANCELLED' && current.status === 'PAID') {
+        for (const item of current.items) {
+          const updated = await transaction.product.updateMany({
+            where: { id: item.productId, stock: { lte: 2_147_483_647 - item.quantity } },
+            data: { stock: { increment: item.quantity } },
+          });
+          if (updated.count !== 1) {
+            throw new OrderUpdateError('No se pudo reponer el stock de uno o más productos.', 409);
+          }
+
+          const product = await transaction.product.findUniqueOrThrow({
+            where: { id: item.productId },
+            select: { name: true, stock: true },
+          });
+          await transaction.inventoryMovement.create({
+            data: {
+              productId: item.productId,
+              productName: product.name,
+              orderId: current.id,
+              type: 'RETURN',
+              quantity: item.quantity,
+              stockBefore: product.stock - item.quantity,
+              stockAfter: product.stock,
+              reason: `Cancelación del pedido ${current.id}: ${cancellationReason}`,
+              createdBy: actor,
+            },
+          });
+        }
+      }
+
       return transaction.order.update({
         where: { id },
-        data: { status: nextStatus },
+        data: {
+          status: nextStatus,
+          ...(nextStatus === 'CANCELLED'
+            ? {
+                cancellationReason,
+                cancelledAt: new Date(),
+                cancelledBy: actor,
+                refundStatus: current.status === 'PAID' ? 'PENDING' : 'NOT_REQUIRED',
+              }
+            : {}),
+        },
         include: {
           items: {
             include: { product: { select: { id: true, name: true } } },

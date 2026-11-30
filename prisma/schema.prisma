@@ -36,6 +36,7 @@ model Product {
   stock              Int                 @default(0)
   images             String[] // URLs o rutas de las imágenes
   isFeatured         Boolean             @default(false)
+  isActive           Boolean             @default(true)
   gender             ProductGender       @default(UNISEX)
   categoryId         String
   category           Category            @relation(fields: [categoryId], references: [id])
@@ -66,10 +67,22 @@ model Order {
   shippingAddress    String?
   total              Float
   status             String              @default("PENDING") // PENDING, PAID, SHIPPED, DELIVERED, CANCELLED
+  cancellationReason String?
+  cancelledAt        DateTime?
+  cancelledBy        String?
+  refundStatus       RefundStatus        @default(NOT_REQUIRED)
+  refundCompletedAt  DateTime?
+  refundCompletedBy  String?
   items              OrderItem[]
   inventoryMovements InventoryMovement[]
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
+}
+
+enum RefundStatus {
+  NOT_REQUIRED
+  PENDING
+  REFUNDED
 }
 
 model OrderItem {

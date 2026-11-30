@@ -165,7 +165,18 @@ export function hasTrustedOrigin(request: Request) {
   if (!origin) return false;
 
   try {
-    return new URL(origin).origin === new URL(request.url).origin;
+    const originUrl = new URL(origin);
+    const requestUrl = new URL(request.url);
+    if (originUrl.origin === requestUrl.origin) return true;
+
+    const host = request.headers.get('host');
+    const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+    const protocol =
+      forwardedProto === 'http' || forwardedProto === 'https'
+        ? `${forwardedProto}:`
+        : requestUrl.protocol;
+
+    return host !== null && originUrl.host === host.toLowerCase() && originUrl.protocol === protocol;
   } catch {
     return false;
   }

@@ -98,8 +98,6 @@ export default function ProductoDetallePage() {
           <h1 className="font-serif fw-bold text-daurea-espresso display-5 mt-1 mb-2">
             {product.name}
           </h1>
-          <p className="text-muted small mb-3">Ref. #{product.id}</p>
-
           <h2 className="text-daurea-gold fw-bold display-6 mb-4">
             ${Number(product.price).toLocaleString('es-CL')}
           </h2>

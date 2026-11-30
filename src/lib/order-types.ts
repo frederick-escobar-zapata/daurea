@@ -18,7 +18,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 
 const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   PENDING: ['PAID', 'CANCELLED'],
-  PAID: ['SHIPPED'],
+  PAID: ['SHIPPED', 'CANCELLED'],
   SHIPPED: ['DELIVERED'],
   DELIVERED: [],
   CANCELLED: [],

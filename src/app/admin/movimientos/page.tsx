@@ -34,6 +34,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   OUT: 'Salida',
   ADJUSTMENT: 'Ajuste',
   SALE: 'Venta',
+  RETURN: 'Reposición por cancelación',
 };
 
 function formatDate(value: string) {

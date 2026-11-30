@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma'
 export async function getProducts() {
   try {
     const products = await prisma.product.findMany({
+      where: { isActive: true },
       include: {
         category: true,
         material: true,

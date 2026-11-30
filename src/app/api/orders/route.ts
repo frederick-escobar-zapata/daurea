@@ -110,7 +110,7 @@ export async function POST(request: Request) {
 
     const order = await prisma.$transaction(async (transaction) => {
       const products = await transaction.product.findMany({
-        where: { id: { in: items.map((item) => item.productId) } },
+        where: { id: { in: items.map((item) => item.productId) }, isActive: true },
         select: { id: true, price: true, stock: true },
       });
       if (products.length !== items.length) {

@@ -15,6 +15,10 @@ interface AdminOrder {
   total: number;
   status: string;
   createdAt: string;
+  cancellationReason: string | null;
+  cancelledAt: string | null;
+  refundStatus: 'NOT_REQUIRED' | 'PENDING' | 'REFUNDED';
+  refundCompletedAt: string | null;
   items: {
     id: string;
     quantity: number;
@@ -108,7 +112,11 @@ export default function AdminPedidosPage() {
     };
   }, [page]);
 
-  const updateStatus = async (order: AdminOrder, status: OrderStatus) => {
+  const updateStatus = async (
+    order: AdminOrder,
+    status: OrderStatus,
+    cancellationReason?: string
+  ) => {
     setUpdatingOrderId(order.id);
     setError(null);
     setSuccess(null);
@@ -116,7 +124,7 @@ export default function AdminPedidosPage() {
       const response = await fetch(`/api/orders/${order.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, ...(cancellationReason ? { cancellationReason } : {}) }),
       });
       const result = await response.json() as AdminOrder & { error?: string };
       if (!response.ok) throw new Error(result.error || 'No se pudo actualizar el pedido.');
@@ -124,11 +132,53 @@ export default function AdminPedidosPage() {
       setSuccess(
         status === 'PAID'
           ? 'Pedido marcado como pagado y stock descontado correctamente.'
+          : status === 'CANCELLED'
+            ? order.status === 'PAID'
+              ? 'Pedido cancelado y stock repuesto. El reembolso queda pendiente de gestionar.'
+              : 'Pedido cancelado correctamente.'
           : `Estado actualizado: ${getStatusLabel(status)}.`
       );
     } catch (updateError) {
       console.error('Error al actualizar pedido:', updateError);
       setError(updateError instanceof Error ? updateError.message : 'No se pudo actualizar el pedido.');
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
+  const cancelOrder = (order: AdminOrder) => {
+    const reason = window.prompt('Indica el motivo de la cancelación (3 a 200 caracteres):');
+    if (reason === null) return;
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 3 || trimmedReason.length > 200) {
+      setError('El motivo debe tener entre 3 y 200 caracteres.');
+      return;
+    }
+
+    const paymentNotice = order.status === 'PAID'
+      ? '\n\nEl stock se repondrá, pero el reembolso no se procesa automáticamente.'
+      : '';
+    if (!window.confirm(`¿Cancelar el pedido #${order.id.slice(0, 8).toUpperCase()}?${paymentNotice}`)) return;
+    void updateStatus(order, 'CANCELLED', trimmedReason);
+  };
+
+  const markRefundCompleted = async (order: AdminOrder) => {
+    setUpdatingOrderId(order.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      const response = await fetch(`/api/orders/${order.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refundStatus: 'REFUNDED' }),
+      });
+      const result = await response.json() as AdminOrder & { error?: string };
+      if (!response.ok) throw new Error(result.error || 'No se pudo actualizar el reembolso.');
+      setOrders((current) => current.map((item) => item.id === order.id ? result : item));
+      setSuccess('Reembolso registrado como realizado. Esta acción no procesa el pago.');
+    } catch (refundError) {
+      console.error('Error al registrar el reembolso:', refundError);
+      setError(refundError instanceof Error ? refundError.message : 'No se pudo actualizar el reembolso.');
     } finally {
       setUpdatingOrderId(null);
     }
@@ -176,6 +226,8 @@ export default function AdminPedidosPage() {
             <div className="text-center text-muted py-5">Aún no hay pedidos registrados.</div>
           ) : orders.map((order) => {
             const allowedTransitions = getAllowedOrderTransitions(order.status);
+            const statusTransitions = allowedTransitions.filter((status) => status !== 'CANCELLED');
+            const canCancel = allowedTransitions.includes('CANCELLED');
             return (
               <article className="admin-order-card" key={order.id}>
                 <header className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
@@ -213,8 +265,8 @@ export default function AdminPedidosPage() {
                       ))}
                     </ul>
                   </div>
-                  <div className="col-12 col-md-3 d-flex align-items-end justify-content-md-end">
-                    {allowedTransitions.length > 0 && (
+                  <div className="col-12 col-md-3 d-flex flex-column align-items-stretch gap-2">
+                    {statusTransitions.length > 0 && (
                       <label className="w-100 w-md-auto">
                         <span className="admin-data-label">Cambiar estado</span>
                         <select
@@ -230,11 +282,46 @@ export default function AdminPedidosPage() {
                           <option value="" disabled>
                             {updatingOrderId === order.id ? 'Actualizando…' : 'Seleccionar'}
                           </option>
-                          {allowedTransitions.map((status) => (
+                          {statusTransitions.map((status) => (
                             <option key={status} value={status}>{getStatusLabel(status)}</option>
                           ))}
                         </select>
                       </label>
+                    )}
+                    {canCancel && (
+                      <button
+                        type="button"
+                        className="btn btn-outline-danger btn-sm"
+                        disabled={updatingOrderId === order.id}
+                        onClick={() => cancelOrder(order)}
+                      >
+                        {updatingOrderId === order.id ? 'Actualizando…' : 'Cancelar pedido'}
+                      </button>
+                    )}
+                    {order.cancellationReason && (
+                      <p className="small text-muted mb-0">
+                        Cancelado{order.cancelledAt ? ` el ${new Date(order.cancelledAt).toLocaleString('es-CL')}` : ''}: {order.cancellationReason}
+                      </p>
+                    )}
+                    {order.refundStatus === 'PENDING' && (
+                      <div className="alert alert-warning small p-2 mb-0">
+                        Reembolso pendiente de realizar fuera de la aplicación.
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-dark w-100 mt-2"
+                          disabled={updatingOrderId === order.id}
+                          onClick={() => void markRefundCompleted(order)}
+                        >
+                          Marcar reembolso realizado
+                        </button>
+                      </div>
+                    )}
+                    {order.refundStatus === 'REFUNDED' && (
+                      <span className="small text-success">
+                        Reembolso registrado{order.refundCompletedAt
+                          ? ` el ${new Date(order.refundCompletedAt).toLocaleString('es-CL')}`
+                          : ''}.
+                      </span>
                     )}
                   </div>
                 </div>

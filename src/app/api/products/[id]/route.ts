@@ -18,7 +18,7 @@ export async function GET(request: Request, context: RouteContext) {
     const idParam = params.id;
 
     const product = await prisma.product.findUnique({
-      where: { id: idParam },
+      where: { id: idParam, isActive: true },
       include: {
         category: true,
         material: true,
@@ -139,19 +139,46 @@ export async function DELETE(request: Request, context: RouteContext) {
   try {
     const params = await Promise.resolve(context.params);
     const idParam = params.id;
-    await prisma.product.delete({ where: { id: idParam } });
-    return NextResponse.json({ message: 'Eliminado correctamente' });
+    const product = await prisma.product.update({
+      where: { id: idParam },
+      data: { isActive: false },
+      select: { id: true, isActive: true },
+    });
+    return NextResponse.json(product);
   } catch (error: unknown) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
     }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
-      return NextResponse.json(
-        { error: 'No se puede eliminar un producto asociado a pedidos existentes.' },
-        { status: 409 }
-      );
+    console.error('Error al archivar el producto:', error);
+    return NextResponse.json({ error: 'Error al archivar el producto.' }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const authError = authorizeAdminRequest(request, true);
+  if (authError) return authError;
+
+  try {
+    const body = await request.json() as { isActive?: unknown };
+    if (typeof body.isActive !== 'boolean') {
+      return NextResponse.json({ error: 'El estado del producto no es válido.' }, { status: 400 });
     }
-    console.error('Error al eliminar el producto:', error);
-    return NextResponse.json({ error: 'Error al eliminar el producto.' }, { status: 500 });
+
+    const { id } = await Promise.resolve(context.params);
+    const product = await prisma.product.update({
+      where: { id },
+      data: { isActive: body.isActive },
+      select: { id: true, isActive: true },
+    });
+    return NextResponse.json(product);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'El cuerpo de la solicitud no es JSON válido.' }, { status: 400 });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
+    }
+    console.error('Error al actualizar el estado del producto:', error);
+    return NextResponse.json({ error: 'No se pudo actualizar el estado del producto.' }, { status: 500 });
   }
 }

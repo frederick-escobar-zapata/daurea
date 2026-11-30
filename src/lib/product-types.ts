@@ -25,6 +25,7 @@ export interface Product {
   stock: number;
   images: string[];
   isFeatured: boolean;
+  isActive: boolean;
   gender: ProductGender;
   category: CategoryOption;
   material: MaterialOption;
