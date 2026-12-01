@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useCart } from '@/context/CartContext';
 import { useToast } from '@/context/ToastContext';
-import { getProductGenderLabel, type Product } from '@/lib/product-types';
+import { getProductAvailabilityLabel, getProductGenderLabel, type Product } from '@/lib/product-types';
 
 export default function ProductoDetallePage() {
   const params = useParams();
@@ -108,7 +108,7 @@ export default function ProductoDetallePage() {
 
           <div className="mb-4">
             <span className={`badge ${product.stock > 0 ? 'bg-success' : 'bg-danger'} mb-2`}>
-              {product.stock > 0 ? `Stock disponible: ${product.stock} unidades` : 'Agotado'}
+              {getProductAvailabilityLabel(product.stock)}
             </span>
           </div>
 

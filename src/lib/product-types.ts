@@ -37,5 +37,5 @@ export function getProductGenderLabel(gender: ProductGender): string {
 
 export function getProductAvailabilityLabel(stock: number): string {
   if (stock <= 0) return 'Agotado';
-  return stock === 1 ? '1 unidad disponible' : `${stock} unidades disponibles`;
+  return 'Disponible';
 }
